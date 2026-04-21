@@ -1,0 +1,640 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Leitor de Cupons</title>
+  <script src="https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js"></script>
+  <style>
+    @import url('https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;600;700&family=IBM+Plex+Sans:wght@400;500&display=swap');
+
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+
+    body {
+      background: #111;
+      color: #e8e8e8;
+      font-family: 'IBM Plex Sans', sans-serif;
+      min-height: 100vh;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      padding: 20px 14px 48px;
+      gap: 14px;
+    }
+
+    header {
+      width: 100%;
+      max-width: 480px;
+      display: flex;
+      justify-content: space-between;
+      align-items: baseline;
+      border-bottom: 1px solid #222;
+      padding-bottom: 12px;
+    }
+
+    header h1 {
+      font-family: 'IBM Plex Mono', monospace;
+      font-size: 15px;
+      font-weight: 700;
+      color: #fff;
+    }
+
+    header small {
+      font-family: 'IBM Plex Mono', monospace;
+      font-size: 10px;
+      color: #444;
+      text-transform: uppercase;
+      letter-spacing: 2px;
+    }
+
+    .video-wrapper {
+      width: 100%;
+      max-width: 480px;
+      aspect-ratio: 4/3;
+      background: #000;
+      border: 1px solid #222;
+      overflow: hidden;
+      position: relative;
+    }
+
+    .video-wrapper video { width: 100%; height: 100%; object-fit: cover; display: block; }
+    .overlay { position: absolute; inset: 0; pointer-events: none; }
+    .c { position: absolute; width: 22px; height: 22px; }
+    .c::before, .c::after { content: ''; position: absolute; background: #4ade80; }
+    .c.tl{top:10px;left:10px} .c.tr{top:10px;right:10px}
+    .c.bl{bottom:10px;left:10px} .c.br{bottom:10px;right:10px}
+    .c.tl::before{top:0;left:0;width:100%;height:2px} .c.tl::after{top:0;left:0;width:2px;height:100%}
+    .c.tr::before{top:0;right:0;width:100%;height:2px} .c.tr::after{top:0;right:0;width:2px;height:100%}
+    .c.bl::before{bottom:0;left:0;width:100%;height:2px} .c.bl::after{bottom:0;left:0;width:2px;height:100%}
+    .c.br::before{bottom:0;right:0;width:100%;height:2px} .c.br::after{bottom:0;right:0;width:2px;height:100%}
+
+    .no-camera {
+      width: 100%;
+      max-width: 480px;
+      aspect-ratio: 4/3;
+      background: #161616;
+      border: 1px solid #222;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-family: 'IBM Plex Mono', monospace;
+      font-size: 12px;
+      color: #333;
+    }
+
+    canvas { display: none; }
+
+    .controls {
+      width: 100%;
+      max-width: 480px;
+      display: flex;
+      gap: 6px;
+    }
+
+    .btn {
+      padding: 11px 14px;
+      background: #1e1e1e;
+      border: 1px solid #2a2a2a;
+      color: #888;
+      font-family: 'IBM Plex Mono', monospace;
+      font-size: 11px;
+      cursor: pointer;
+      text-transform: uppercase;
+      letter-spacing: 1px;
+      transition: all 0.1s;
+      white-space: nowrap;
+    }
+
+    .btn:hover:not(:disabled) { background: #252525; color: #fff; border-color: #444; }
+    .btn:disabled { color: #333; cursor: not-allowed; }
+
+    .btn-capture {
+      flex: 2;
+      background: #4ade80;
+      border: none;
+      color: #000;
+      font-weight: 700;
+      font-size: 12px;
+    }
+
+    .btn-capture:hover:not(:disabled) { background: #22c55e; }
+
+    .btn-capture:disabled {
+      background: #1e2e22;
+      color: #3a5a42;
+      border: 1px solid #2a3a2e;
+    }
+
+    .btn-capture.loading {
+      background: #1e2e22;
+      color: #4ade80;
+      animation: blink 0.9s ease-in-out infinite;
+    }
+
+    @keyframes blink { 0%,100%{opacity:1} 50%{opacity:0.4} }
+
+    .progress-bar {
+      width: 100%;
+      max-width: 480px;
+      height: 2px;
+      background: #1e2e22;
+      display: none;
+    }
+
+    .progress-fill {
+      height: 100%;
+      background: #4ade80;
+      width: 0%;
+      transition: width 0.15s;
+    }
+
+    .status {
+      width: 100%;
+      max-width: 480px;
+      font-family: 'IBM Plex Mono', monospace;
+      font-size: 11px;
+      color: #4ade80;
+      min-height: 14px;
+    }
+
+    .status.err  { color: #ef4444; }
+    .status.warn { color: #fbbf24; }
+
+    /* Manual fallback panel */
+    .manual-row {
+      width: 100%;
+      max-width: 480px;
+      display: none;
+      flex-direction: column;
+      gap: 8px;
+      background: #1a1a1a;
+      border: 1px solid #fbbf2430;
+      padding: 12px;
+    }
+
+    .manual-row label {
+      font-family: 'IBM Plex Mono', monospace;
+      font-size: 10px;
+      color: #fbbf24;
+      text-transform: uppercase;
+      letter-spacing: 1px;
+    }
+
+    .ocr-preview {
+      font-family: 'IBM Plex Mono', monospace;
+      font-size: 9px;
+      color: #444;
+      background: #111;
+      border: 1px solid #222;
+      padding: 6px;
+      max-height: 72px;
+      overflow-y: auto;
+      white-space: pre-wrap;
+      line-height: 1.5;
+    }
+
+    .manual-inner { display: flex; gap: 6px; }
+
+    .manual-row input {
+      flex: 1;
+      background: #111;
+      border: 1px solid #444;
+      color: #e8e8e8;
+      font-family: 'IBM Plex Mono', monospace;
+      font-size: 16px;
+      padding: 8px 10px;
+      outline: none;
+    }
+
+    .manual-row input:focus { border-color: #fbbf24; }
+    .manual-row input::placeholder { color: #333; font-size: 12px; }
+
+    .btn-confirm {
+      padding: 8px 14px;
+      background: #fbbf24;
+      border: none;
+      color: #000;
+      font-family: 'IBM Plex Mono', monospace;
+      font-size: 11px;
+      font-weight: 700;
+      cursor: pointer;
+      text-transform: uppercase;
+    }
+
+    .btn-confirm:hover { background: #f59e0b; }
+
+    .btn-skip {
+      padding: 8px 10px;
+      background: none;
+      border: 1px solid #333;
+      color: #555;
+      font-family: 'IBM Plex Mono', monospace;
+      font-size: 10px;
+      cursor: pointer;
+    }
+
+    .btn-skip:hover { color: #888; }
+
+    /* Total */
+    .total-panel {
+      width: 100%;
+      max-width: 480px;
+      background: #1a1a1a;
+      border: 1px solid #222;
+      padding: 18px;
+      display: flex;
+      justify-content: space-between;
+      align-items: flex-end;
+    }
+
+    .total-label {
+      font-family: 'IBM Plex Mono', monospace;
+      font-size: 10px;
+      color: #444;
+      text-transform: uppercase;
+      letter-spacing: 3px;
+      margin-bottom: 6px;
+    }
+
+    .total-value {
+      font-family: 'IBM Plex Mono', monospace;
+      font-size: 38px;
+      font-weight: 700;
+      color: #4ade80;
+      letter-spacing: -1px;
+      line-height: 1;
+    }
+
+    .total-value .cur { font-size: 16px; opacity: 0.6; margin-right: 4px; }
+
+    .total-count {
+      font-family: 'IBM Plex Mono', monospace;
+      font-size: 10px;
+      color: #333;
+      margin-top: 6px;
+    }
+
+    .btn-reset {
+      background: none;
+      border: 1px solid #2a2a2a;
+      color: #444;
+      font-family: 'IBM Plex Mono', monospace;
+      font-size: 10px;
+      cursor: pointer;
+      padding: 6px 10px;
+      text-transform: uppercase;
+      letter-spacing: 1px;
+    }
+
+    .btn-reset:hover { color: #ef4444; border-color: #ef4444; }
+
+    /* List */
+    .list-header {
+      width: 100%;
+      max-width: 480px;
+      display: none;
+    }
+
+    .list-header span {
+      font-family: 'IBM Plex Mono', monospace;
+      font-size: 10px;
+      color: #333;
+      text-transform: uppercase;
+      letter-spacing: 2px;
+    }
+
+    .captures {
+      width: 100%;
+      max-width: 480px;
+      display: flex;
+      flex-direction: column;
+      gap: 1px;
+    }
+
+    .item {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      padding: 9px 10px;
+      background: #161616;
+      border-left: 2px solid #2a3a2e;
+      animation: fadeIn 0.2s ease-out;
+    }
+
+    .item.manual-item { border-left-color: #4a3a10; }
+
+    @keyframes fadeIn { from{opacity:0;transform:translateY(-4px)} to{opacity:1;transform:none} }
+
+    .item img {
+      width: 38px;
+      height: 28px;
+      object-fit: cover;
+      border: 1px solid #222;
+      flex-shrink: 0;
+      opacity: 0.7;
+    }
+
+    .item-info { flex: 1; min-width: 0; }
+
+    .item-badge {
+      font-family: 'IBM Plex Mono', monospace;
+      font-size: 9px;
+      color: #333;
+      text-transform: uppercase;
+      letter-spacing: 1px;
+    }
+
+    .item-badge.m { color: #a16207; }
+
+    .item-val {
+      font-family: 'IBM Plex Mono', monospace;
+      font-size: 14px;
+      font-weight: 600;
+      color: #c8c8c8;
+      margin-top: 1px;
+    }
+
+    .btn-del {
+      background: none;
+      border: none;
+      color: #2a2a2a;
+      font-size: 14px;
+      cursor: pointer;
+      padding: 0 2px;
+      transition: color 0.1s;
+      flex-shrink: 0;
+    }
+
+    .btn-del:hover { color: #ef4444; }
+
+    footer {
+      width: 100%;
+      max-width: 480px;
+      font-family: 'IBM Plex Mono', monospace;
+      font-size: 9px;
+      color: #222;
+      text-align: center;
+      margin-top: 8px;
+      line-height: 1.8;
+    }
+  </style>
+</head>
+<body>
+
+<header>
+  <h1>LEITOR DE CUPONS</h1>
+  <small>tesseract.js / gratis</small>
+</header>
+
+<div id="cameraBox" class="no-camera">Camera inativa</div>
+<canvas id="canvas"></canvas>
+
+<div class="controls">
+  <button class="btn" id="btnCam" onclick="toggleCamera()">Iniciar Camera</button>
+  <button class="btn" id="btnFlip" onclick="flipCamera()" style="display:none">Virar</button>
+  <button class="btn btn-capture" id="btnCap" onclick="doCapture()" disabled>Capturar</button>
+</div>
+
+<div class="progress-bar" id="progressBar">
+  <div class="progress-fill" id="progressFill"></div>
+</div>
+
+<div class="status" id="status"></div>
+
+<div class="manual-row" id="manualRow">
+  <label>Valor nao identificado -- confirme ou corrija</label>
+  <div class="ocr-preview" id="ocrPreview"></div>
+  <div class="manual-inner">
+    <input type="number" id="manualInput" placeholder="48.49" step="0.01" min="0" />
+    <button class="btn-confirm" onclick="confirmManual()">OK</button>
+    <button class="btn-skip" onclick="skipManual()">Pular</button>
+  </div>
+</div>
+
+<div class="total-panel">
+  <div>
+    <div class="total-label">Total acumulado</div>
+    <div class="total-value"><span class="cur">R$</span><span id="totalVal">0,00</span></div>
+    <div class="total-count" id="totalCount">0 cupons</div>
+  </div>
+  <button class="btn-reset" onclick="resetAll()">Zerar</button>
+</div>
+
+<div class="list-header" id="listHeader"><span>Capturas</span></div>
+<div class="captures" id="capturesList"></div>
+
+<footer>
+  OCR rodando localmente no navegador (WebAssembly).<br>
+  Sem servidor, sem API key, sem custo.
+</footer>
+
+<script>
+var stream = null, facing = 'environment', cameraActive = false, loading = false;
+var captures = [], pendingThumb = null;
+
+try { captures = JSON.parse(localStorage.getItem('rcpt_v2') || '[]'); } catch(_) {}
+renderList(); updateTotal();
+
+// ---- Camera ----
+function toggleCamera() { cameraActive ? stopCamera() : startCamera(facing); }
+
+async function startCamera(f) {
+  if (stream) stream.getTracks().forEach(t => t.stop());
+  try {
+    stream = await navigator.mediaDevices.getUserMedia({
+      video: { facingMode: f, width: { ideal: 1920 }, height: { ideal: 1080 } }, audio: false
+    });
+    facing = f;
+    var box = document.getElementById('cameraBox');
+    box.className = 'video-wrapper';
+    box.innerHTML = '<video id="vid" playsinline muted autoplay></video>'
+      + '<div class="overlay"><div class="c tl"></div><div class="c tr"></div>'
+      + '<div class="c bl"></div><div class="c br"></div></div>';
+    document.getElementById('vid').srcObject = stream;
+    cameraActive = true;
+    document.getElementById('btnCam').textContent = 'Parar';
+    document.getElementById('btnFlip').style.display = '';
+    document.getElementById('btnCap').disabled = false;
+    setStatus('Camera ativa. Aponte para o cupom.');
+  } catch(e) { setStatus('Erro ao acessar camera: ' + e.message, 'err'); }
+}
+
+function stopCamera() {
+  if (stream) stream.getTracks().forEach(t => t.stop());
+  stream = null; cameraActive = false;
+  var box = document.getElementById('cameraBox');
+  box.className = 'no-camera'; box.innerHTML = 'Camera inativa';
+  document.getElementById('btnCam').textContent = 'Iniciar Camera';
+  document.getElementById('btnFlip').style.display = 'none';
+  document.getElementById('btnCap').disabled = true;
+  setStatus('');
+}
+
+function flipCamera() { startCamera(facing === 'environment' ? 'user' : 'environment'); }
+
+// ---- OCR ----
+async function doCapture() {
+  if (loading || !cameraActive) return;
+  var vid = document.getElementById('vid');
+  var canvas = document.getElementById('canvas');
+  canvas.width = vid.videoWidth; canvas.height = vid.videoHeight;
+  canvas.getContext('2d').drawImage(vid, 0, 0);
+  pendingThumb = canvas.toDataURL('image/jpeg', 0.3);
+  hideManual(); setLoading(true);
+
+  try {
+    var result = await Tesseract.recognize(canvas, 'por', {
+      logger: function(m) {
+        if (m.status === 'recognizing text') {
+          setProgress(m.progress);
+          setStatus('OCR: ' + Math.round(m.progress * 100) + '%');
+        } else {
+          setStatus(m.status.replace(/_/g,' ') + '...');
+        }
+      }
+    });
+
+    setProgress(0);
+    var text = result.data.text;
+    var value = extractTotal(text);
+
+    if (value !== null) {
+      addCapture({ id: Date.now(), thumb: pendingThumb, value: value, manual: false });
+      setStatus('Capturado: R$ ' + fmtBRL(value));
+      pendingThumb = null;
+    } else {
+      setStatus('Valor nao identificado -- ajuste manual disponivel.', 'warn');
+      showManual(text);
+    }
+  } catch(e) { setStatus('Erro OCR: ' + e.message, 'err'); }
+
+  setLoading(false);
+}
+
+// ---- Extraction heuristics ----
+function extractTotal(raw) {
+  var t = raw.replace(/\r/g, '\n').toUpperCase();
+
+  // Priority: value on same line as payment/total keywords
+  var patterns = [
+    /(?:CREDITO|CRED[IÍ]TO|DEBITO|D[EÉ]BITO|PIX|TOTAL|VALOR\s+TOTAL)[^\n\d]{0,30}([\d]{1,6}[.,][\d]{2})/,
+    /R\$\s*([\d]{1,6}[.,][\d]{2})/,
+  ];
+
+  for (var i = 0; i < patterns.length; i++) {
+    var m = t.match(patterns[i]);
+    if (m) { var v = parseBRL(m[1]); if (v && v > 0) return v; }
+  }
+
+  // Fallback: largest plausible value in the text
+  var all = (t.match(/\b\d{1,6}[.,]\d{2}\b/g) || [])
+    .map(parseBRL).filter(v => v && v > 0 && v < 100000);
+  if (all.length) { all.sort((a,b) => b-a); return all[0]; }
+
+  return null;
+}
+
+// ---- Manual input ----
+function showManual(text) {
+  document.getElementById('ocrPreview').textContent = text.trim().slice(0, 400) || '(sem texto)';
+  document.getElementById('manualInput').value = '';
+  document.getElementById('manualRow').style.display = 'flex';
+  setTimeout(() => document.getElementById('manualInput').focus(), 50);
+}
+
+function hideManual() { document.getElementById('manualRow').style.display = 'none'; }
+
+function confirmManual() {
+  var v = parseFloat(document.getElementById('manualInput').value.replace(',', '.'));
+  if (!v || v <= 0) { document.getElementById('manualInput').focus(); return; }
+  addCapture({ id: Date.now(), thumb: pendingThumb || '', value: v, manual: true });
+  setStatus('Adicionado: R$ ' + fmtBRL(v));
+  hideManual(); pendingThumb = null;
+}
+
+function skipManual() { hideManual(); pendingThumb = null; setStatus('Captura descartada.'); }
+
+// Handle Enter on manual input
+document.addEventListener('DOMContentLoaded', function() {
+  document.getElementById('manualInput').addEventListener('keydown', function(e) {
+    if (e.key === 'Enter') confirmManual();
+  });
+});
+
+// ---- Helpers ----
+function parseBRL(s) {
+  var str = String(s).trim();
+  if (str.indexOf('.') !== -1 && str.indexOf(',') !== -1)
+    str = str.replace(/\./g,'').replace(',','.');
+  else
+    str = str.replace(',','.');
+  var n = parseFloat(str);
+  return isNaN(n) ? null : n;
+}
+
+function fmtBRL(n) {
+  return n.toLocaleString('pt-BR', { minimumFractionDigits:2, maximumFractionDigits:2 });
+}
+
+function setStatus(msg, cls) {
+  var el = document.getElementById('status');
+  el.textContent = msg;
+  el.className = 'status' + (cls ? ' '+cls : '');
+}
+
+function setProgress(v) {
+  document.getElementById('progressBar').style.display = (v > 0 && v < 1) ? 'block' : 'none';
+  document.getElementById('progressFill').style.width = Math.round(v*100) + '%';
+}
+
+function setLoading(v) {
+  loading = v;
+  var btn = document.getElementById('btnCap');
+  btn.disabled = v;
+  btn.className = 'btn btn-capture' + (v ? ' loading' : '');
+  btn.textContent = v ? 'Processando...' : 'Capturar';
+}
+
+// ---- Captures ----
+function addCapture(c) { captures.unshift(c); persist(); renderList(); updateTotal(); }
+
+function removeCapture(id) {
+  captures = captures.filter(c => c.id !== id);
+  persist(); renderList(); updateTotal();
+}
+
+function resetAll() {
+  if (!captures.length) return;
+  if (!confirm('Zerar todos os cupons?')) return;
+  captures = []; persist(); renderList(); updateTotal();
+}
+
+function persist() {
+  try { localStorage.setItem('rcpt_v2', JSON.stringify(captures.slice(0,100))); } catch(_) {}
+}
+
+function updateTotal() {
+  var total = captures.reduce((a,c) => a + (c.value||0), 0);
+  var count = captures.filter(c => c.value !== null).length;
+  document.getElementById('totalVal').textContent = fmtBRL(total);
+  document.getElementById('totalCount').textContent = count + ' cupom' + (count!==1?'s':'');
+}
+
+function renderList() {
+  var header = document.getElementById('listHeader');
+  var list   = document.getElementById('capturesList');
+  header.style.display = captures.length ? 'block' : 'none';
+  list.innerHTML = captures.map(c =>
+    '<div class="item' + (c.manual ? ' manual-item' : '') + '">' +
+    (c.thumb ? '<img src="' + c.thumb + '" alt="" />' : '') +
+    '<div class="item-info">' +
+    '<div class="item-badge' + (c.manual ? ' m' : '') + '">' + (c.manual ? 'manual' : 'ocr') + '</div>' +
+    '<div class="item-val">R$ ' + fmtBRL(c.value) + '</div>' +
+    '</div>' +
+    '<button class="btn-del" onclick="removeCapture(' + c.id + ')">x</button>' +
+    '</div>'
+  ).join('');
+}
+</script>
+</body>
+</html>
